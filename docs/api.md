@@ -128,6 +128,7 @@ Use `RegionIR.replace!` explicitly to avoid confusion with `Base.replace!`.
 | `move_body!` | moves a region's operations except its terminator |
 | `redirect!` | sends an edge to another target |
 | `add_input!` | adds a slot to a target and feeds it on every transfer |
+| `add_argument!` | appends an argument to the function |
 | `settype!` | sets a value's type |
 | `redefined!` | drops facts derived from a value's previous definition |
 | `setattributes!` | sets some of an operation's attributes |

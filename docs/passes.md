@@ -130,9 +130,21 @@ pass or export relies on them.
 
 Adding a region argument or operation result changes every transfer into
 the target. `add_input!(ir, target, T; value = source -> x)` asks for an
-operand for each source, either an `Edge` or the owning `Op`. The function's
-own argument list is fixed. Owners need a `grow_entry` callback to extend
-entry operands.
+operand for each source, either an `Edge` or the owning `Op`. Owners need a
+`grow_entry` callback to extend entry operands.
+
+No transfer in the IR enters the function itself, so its arguments have no
+sources to ask. `add_argument!(ir, T)` appends one to `ROOT` and returns it.
+Existing arguments keep their positions and cannot be removed. A front end
+that meets the inputs of a function while it builds the body can add them
+as it goes.
+
+```julia
+recorded = R.IR(Any[Nothing])
+input = R.add_argument!(recorded, Vector{Float32})
+@assert R.arguments(recorded, R.ROOT)[2] == input
+@assert isempty(R.incoming(recorded, R.entry(R.ROOT)))
+```
 
 A single `yield` can feed several targets. Adding an operand changes them
 all, so update the other signatures in the same batch. For SCF loops use

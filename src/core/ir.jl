@@ -100,7 +100,8 @@ end
     IR(argtypes)
 
 Create an empty IR with one root argument for each type in `argtypes`. Use a
-[`Builder`](@ref) to fill the root region and add its terminator. The IR starts without a
+[`Builder`](@ref) to fill the root region and add its terminator, and
+[`add_argument!`](@ref) for an argument that becomes known later. The IR starts without a
 layer. Install one with [`setlayer!`](@ref). The Julia layer stores its data in
 [`JuliaInfo`](@ref).
 
