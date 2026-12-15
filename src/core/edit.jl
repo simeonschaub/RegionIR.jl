@@ -71,13 +71,17 @@ function check_alive(ir::IR, words, dies = _ -> false)
     end
 end
 
-# Accept live region entries, live operation completions and the function exit.
+# Accept live region entries, live operation completions and the function exit. Only an
+# owner's `region_successors` name an `applied` target, which has no slots to edit.
 function check_target(ir::IR, t::Target)
     if isentry(t)
         isalive(ir, Region(t.id)) ||
             edit_error("$t: region ^$(t.id) does not exist or was erased")
     elseif iscompletion(t)
         isalive(ir, Op(t.id)) || edit_error("$t: $(Op(t.id)) does not exist or was erased")
+    elseif isapplied(t)
+        edit_error("$t has no slots and no edge can name it; " *
+                   "only the `region_successors` of $(Op(t.id)) can")
     else
         t == function_exit || edit_error("$t is not a target")
     end

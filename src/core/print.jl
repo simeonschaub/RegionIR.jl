@@ -111,7 +111,7 @@ end
 
 function print_target(io::IO, t::Target)
     isentry(t) ? print(io, "^", t.id) : iscompletion(t) ? print(io, "#", t.id) :
-                 print(io, "exit")
+    isapplied(t) ? print(io, "applied(#", t.id, ")") : print(io, "exit")
 end
 
 function print_operand(io::IO, ir::IR, o::Operand)

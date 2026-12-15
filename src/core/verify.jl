@@ -366,7 +366,13 @@ function verify_owner_directed!(v::Verifier, term::Op)
     end
     for e in edges(ir, term)
         t = target(ir, e)
-        if !owner_may_target(ir, o, t)
+        # The owner uses the operands itself, however many there are.
+        t == applied(o) && continue
+        if isapplied(t)
+            issue!(v, term, "$(ir.op_kind[o.id]) $o directs region $r to $t, " *
+                            "which another operation applies")
+            continue
+        elseif !owner_may_target(ir, o, t)
             issue!(v, term, "$(ir.op_kind[o.id]) $o directs region $r to $t, " *
                             "which is not one of its regions or its completion")
             continue

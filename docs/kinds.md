@@ -153,6 +153,7 @@ The owner decides where control goes and how to bind `values`.
 | `scf.for` | The next iteration's carries or, after the last iteration, the results |
 | `scf.while` (`after` region) | The next invocation of `before` |
 | `core.loop` | `yield` is invalid here |
+| An owner in another dialect that names [`applied`](dialects.md#a-body-applied-to-each-element) | The owner itself. No result is bound |
 
 `edges(ir, y)` returns one edge per possible target. For `scf.for`, the
 edges to the body and to the loop's completion share the same operands.

@@ -89,6 +89,8 @@ The destination of a control transfer.
 
 - [`entry(r)`](@ref entry) starts region `r` and binds its arguments.
 - [`completion(op)`](@ref completion) finishes operation `op` and binds its results.
+- [`applied(op)`](@ref applied) returns to operation `op`, which uses the yielded operands
+  itself, and binds nothing.
 - [`function_exit`](@ref) leaves the function and binds nothing.
 """
 struct Target
@@ -99,6 +101,7 @@ end
 const TARGET_ENTRY = 0x01
 const TARGET_COMPLETION = 0x02
 const TARGET_EXIT = 0x03
+const TARGET_APPLIED = 0x04
 
 """
     entry(r) -> Target
@@ -113,6 +116,19 @@ The end of operation `op`, reached by a `yield` from one of its regions or a `br
 inside it.
 """
 completion(op::Op) = Target(TARGET_COMPLETION, op.id)
+"""
+    applied(op) -> Target
+
+One application of a region of `op` has finished and control is back in `op`. Only the
+`region_successors` of a [`RegionOwner`](@ref) can name this target, and only for the
+operation itself. The `yield` that reaches it can carry any number of operands. They
+describe what one application computes, for example the element a map stores, and `op`
+decides what to do with them. They bind none of its results.
+
+The owner may run the region again, any number of times including zero, before it
+completes. [`licm!`](@ref) therefore treats it as a loop.
+"""
+applied(op::Op) = Target(TARGET_APPLIED, op.id)
 """
     function_exit
 
@@ -140,6 +156,14 @@ Whether target `t` is the [`function_exit`](@ref).
 isexit(t::Target) = t.tag == TARGET_EXIT
 
 """
+    isapplied(t) -> Bool
+
+Whether target `t` is the end of one application of a region ([`applied`](@ref)).
+[`owner`](@ref) gives the operation that applies it.
+"""
+isapplied(t::Target) = t.tag == TARGET_APPLIED
+
+"""
     entry_region(t) -> Region
 
 Return the region that starts at `t`. Throw an `ArgumentError` if `t` is not a region
@@ -164,6 +188,8 @@ function Base.show(io::IO, t::Target)
         print(io, "entry(^", t.id, ")")
     elseif iscompletion(t)
         print(io, "completion(#", t.id, ")")
+    elseif isapplied(t)
+        print(io, "applied(#", t.id, ")")
     else
         print(io, "function_exit")
     end

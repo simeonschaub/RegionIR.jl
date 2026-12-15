@@ -14,8 +14,8 @@ module RegionIR
 
 # Keep generic names such as `kind`, `type` and `entry` out of the caller's namespace.
 public IR, Op, Value, Region, Use, Edge, Target, Kind, Literal, Absent, Token, OpMap,
-       ValueMap, entry, completion, function_exit, isentry, iscompletion, isexit,
-       entry_region, completed_op,
+       ValueMap, entry, completion, applied, function_exit, isentry, iscompletion,
+       isapplied, isexit, entry_region, completed_op,
        kind, operands, operand, results, attributes, regions, region, owner, arguments, ops,
        terminator, def, def_region, ResultOf, ArgumentOf, type, flags, encloses, walk, isalive,
        defining_op, next_op, prev_op, first_op, ROOT,
