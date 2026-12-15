@@ -25,7 +25,7 @@ public IR, Op, Value, Region, Use, Edge, Target, Kind, Literal, Absent, Token, O
        region_builders, return!, if!, loop!, yield!, break!, continue!, unreachable!, verify,
        uses, users, nuses, token_uses, VerifierError, Cell,
        setoperand!, replace_uses!, replace!, erase!, move!, move_body!,
-       redirect!, add_input!, settype!, redefined!, setattributes!, batch!, DEBUG,
+       redirect!, add_input!, add_argument!, settype!, redefined!, setattributes!, batch!, DEBUG,
        setlayer!, layer_problems, effects, evaluated, removable, speculatable, interferes,
        isequivalent, structural_hash,
        dce!, cse!, licm!, rewrite!, RewriteRule, @rewrite, @rewriter,

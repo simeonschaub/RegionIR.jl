@@ -562,7 +562,8 @@ function add_input!(ir::IR, t::Target, @nospecialize(T); value)
     check_target(ir, t)
     isexit(t) && edit_error("the function exit has no slots")
     o = isentry(t) ? owner(ir, Region(t.id)) : Op(t.id)
-    o === nothing && edit_error("the function's arguments are not edited")
+    o === nothing &&
+        edit_error("no transfer in the IR enters the function: use `add_argument!`")
     if iscompletion(t)
         ki = kindinfo(ir.op_kind[t.id])
         ki.nresults < 0 || edit_error("$(ki.kind) $(Op(t.id)) has $(ki.nresults) results, always")
@@ -613,6 +614,25 @@ function add_input!(ir::IR, t::Target, @nospecialize(T); value)
     edited!(ir)
     return v
 end
+
+"""
+    add_argument!(ir, T) -> Value
+
+Append an argument of type `T` to the function and return it. The new value is the last
+argument of [`ROOT`](@ref) and is visible in the whole function.
+
+The caller enters the root region, so no transfer in the IR supplies function arguments
+and nothing else changes. Whoever calls the function has to pass the additional argument.
+Use this when the inputs of a function become known while it is built. Existing arguments
+keep their positions, and arguments cannot be removed.
+
+An unused argument cannot make a valid IR invalid. Like a [`Builder`](@ref), this edit
+therefore does not verify the IR, which may still lack terminators.
+
+For imported Julia IR, export reads the argument types from `ROOT`, so the exported
+`IRCode` takes the additional argument. The new value has no lattice element.
+"""
+add_argument!(ir::IR, @nospecialize(T)) = add_region_arg!(ir, ROOT, T)
 
 
 ## Moving

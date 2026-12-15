@@ -5,7 +5,8 @@ using RegionIR: IR, Op, Value, Region, Use, Edge, Slot, Literal, Absent, Token, 
                 def, ResultOf, type, unpack, edges, target, entry, completion, signature,
                 binding, incoming, before, after, at_start, uses, users, nuses,
                 setoperand!, replace_uses!, replace!, erase!, move!, move_body!, redirect!,
-                add_input!, settype!, setattributes!, batch!, walk, isalive, VerifierError,
+                add_input!, add_argument!, settype!, setattributes!, batch!, walk, isalive,
+                VerifierError, ArgumentOf,
                 K_IF, K_LOOP, K_BLOCK, K_CFG, K_BR, K_CONDBR, K_YIELD
 
 index_ok(ir) = isempty(RegionIR.check_useindex(ir))
@@ -671,9 +672,11 @@ end
     @test_throws ErrorException add_input!(ir, entry(body), Int;
                                            value = src -> src isa Op ? Literal(0) : error("no"))
     @test length(arguments(ir, body)) == 1 && well_formed(ir)
-    # The arms of an if and the function entry have fixed signatures.
+    # The arms of an if have fixed signatures. No transfer enters the function, so its
+    # arguments grow through `add_argument!`.
     @test refused(() -> add_input!(ir, entry(regions(ir, s.ifop)[1]), Int; value = src -> s.x), ir)
     @test refused(() -> add_input!(ir, entry(ROOT), Int; value = src -> s.x), ir)
+    @test_throws "use `add_argument!`" add_input!(ir, entry(ROOT), Int; value = src -> s.x)
     # This custom operation has a fixed result count.
     ir = IR([Int])
     x = only(arguments(ir, ROOT))
@@ -696,6 +699,57 @@ end
     @test length(operands(ir, g)) == 2 && well_formed(ir)
     RegionIR.erase_slots!(ir, RegionIR.Op[], [Slot(entry(body), 1)])
     @test length(operands(ir, g)) == 1 && length(arguments(ir, body)) == 1 && well_formed(ir)
+end
+
+add_arg_inc(x::Int) = x + 1
+
+@testset "function arguments" begin
+    # An argument can arrive while the function is built. It goes last, no transfer
+    # supplies it, and it is visible in nested regions.
+    ir = IR([Bool])
+    c = only(arguments(ir, ROOT))
+    b = Builder(ir)
+    first = value!(b, K_TEST_OPAQUE, c; type = Int)
+    @test users(ir, c) == [def(ir, first).op]           # the use index exists
+    y = add_argument!(ir, Float64)
+    @test collect(arguments(ir, ROOT)) == [c, y] && type(ir, y) == Float64
+    @test def(ir, y) == ArgumentOf(ROOT, 2) && RegionIR.def_region(ir, y) == ROOT
+    @test collect(signature(ir, entry(ROOT))) == [c, y] && isempty(incoming(ir, entry(ROOT)))
+    @test isempty(uses(ir, y)) && nuses(ir, y) == 0
+    iff = if!(b, c; types = (Float64,)) do t, e, _
+        yield!(t, value!(t, K_TEST_ADD, y, first; type = Float64))
+        yield!(e, y)
+    end
+    z = add_argument!(ir, Int)
+    return!(b, value!(b, K_TEST_ADD, only(results(ir, iff)), z; type = Float64))
+    @test collect(arguments(ir, ROOT)) == [c, y, z] && well_formed(ir)
+    @test nuses(ir, y) == 2 && nuses(ir, z) == 1
+    @test occursin("^1(%1::Bool, %3::Float64, ", printed(ir))
+    # The passes leave function arguments alone, used or not.
+    unused = add_argument!(ir, Int)
+    RegionIR.dce!(ir)
+    @test collect(arguments(ir, ROOT)) == [c, y, z, unused] && well_formed(ir)
+    @test refused(() -> erase!(ir, Op[]; inputs = [unused]), ir)
+    # An IR without arguments, and one that is already complete.
+    ir = IR()
+    x = add_argument!(ir, Int)
+    return!(Builder(ir), x)
+    @test collect(arguments(ir, ROOT)) == [x] && well_formed(ir)
+    w = add_argument!(ir, Int)
+    setoperand!(ir, Use(terminator(ir, ROOT), 1), w)
+    @test users(ir, w) == [terminator(ir, ROOT)] && well_formed(ir)
+
+    # Imported Julia IR exports with the additional argument.
+    code, _ = only(Base.code_ircode(add_arg_inc, (Int,)))
+    ir = RegionIR.structurize(code; profile = :single_exit)
+    n = add_argument!(ir, Int)
+    @test RegionIR.lattice(ir, n) == Int
+    add = only(op for op in ops(ir, ROOT) if callee_is(ir, op, Base.add_int))
+    setoperand!(ir, Use(ir, add, :args, 2), n)
+    verify(ir; profile = :single_exit)
+    out = CC.IRCode(ir)
+    @test out.argtypes[2:end] == Any[Int, Int]
+    @test rt_lower(out)(3, 10) == 13
 end
 
 @testset "control edits and operand relocation" begin
