@@ -72,6 +72,15 @@ function target(ir::IR, e::Edge)
     return yield_successors(ir, e.op)[e.k]::Target
 end
 
+# Does a `yield` in region `r` of `o` hand its operands to `o` itself (see `applied`)?
+function applies(ir::IR, o::Op, r::Region)
+    succs = region_successors(ir, o, r)
+    for k in 1:length(succs)::Int
+        isapplied(succs[k]::Target) && return true
+    end
+    return false
+end
+
 """Indices of the operands that carry the arguments of `e` (see [`Use`](@ref))."""
 function edge_slots(ir::IR, e::Edge)
     if isexplicit(ir, e.op)
@@ -116,7 +125,8 @@ const NO_VALUES = Value[]
     signature(ir, target) -> AbstractVector{Value}
 
 Return a view of the values bound by a transfer to `target`. A region entry binds
-arguments, an operation's completion binds results, and the function exit binds nothing.
+arguments, an operation's completion binds results, and the function exit and an
+[`applied`](@ref) target bind nothing.
 [`def`](@ref) gives the inverse mapping. The view expires when the signature changes.
 """
 function signature(ir::IR, t::Target)
@@ -130,13 +140,14 @@ function binding(ir::IR, s::Slot)
     t = s.target
     isentry(t) && return ir.reg_args[t.id][s.k]
     iscompletion(t) && return results(ir, Op(t.id))[s.k]
-    throw(ArgumentError("the function exit has no slots"))
+    throw(ArgumentError("$t has no slots"))
 end
 
 """
     owner(ir, t::Target) -> Union{Op, Nothing}
 
 For a [`completion`](@ref), return the operation that completes at `t`. For an
+[`applied`](@ref) target, return the operation that applies the region. For an
 [`entry`](@ref), return the owner of the region. For example, an arm belongs to its
 `if`, a loop body to its loop and a basic block to its `cfg`. The root entry and
 [`function_exit`](@ref) have no owner and return `nothing`.
@@ -144,7 +155,7 @@ For a [`completion`](@ref), return the operation that completes at `t`. For an
 Use a target of a live operation or region, such as one returned by [`target`](@ref).
 """
 function owner(ir::IR, t::Target)
-    iscompletion(t) && return Op(t.id)
+    (iscompletion(t) || isapplied(t)) && return Op(t.id)
     isentry(t) && return owner(ir, Region(t.id))
     return nothing
 end
@@ -207,6 +218,8 @@ bindings(ir::IR, tr::Transfer) = zip(signature(ir, tr.target), tr.inputs)
 # Match forwarded operand indices to target slots, skipping slots that the owner produces.
 # Return `nothing` on an arity mismatch so the verifier can report it.
 function forward(ir::IR, o::Union{Op, Nothing}, t::Target, src::Op, idx)
+    # The owner takes whatever a `yield` carries to this target and binds nothing.
+    isapplied(t) && return Union{Use, Nothing}[]
     n = nslots(ir, t)
     if o === nothing
         n == length(idx) || return nothing
@@ -381,9 +394,9 @@ Collect all control transfers in [`walk`](@ref) order. Each owner contributes on
 transfer per distinct entry successor, including direct completion. Each terminator
 contributes one transfer per edge in edge order, even when two edges have the same target.
 
-Include targets without slots, such as a `return`, a `yield` from an `if` without results
-or a `break` to a `block` without results. The caller enters the root region, so that
-entry has no transfer in the IR.
+Include targets without slots, such as a `return`, a `yield` from an `if` without results,
+a `break` to a `block` without results or a `yield` to an [`applied`](@ref) target. The
+caller enters the root region, so that entry has no transfer in the IR.
 
 Skip transfers whose arguments do not fit the target. On verified IR, filtering by target
 `t` gives exactly [`incoming(ir, t)`](@ref incoming), in the same order.

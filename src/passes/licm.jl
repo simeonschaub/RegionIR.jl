@@ -3,7 +3,8 @@
 
 Move loop-invariant operations immediately before their loops. Return the number of
 moves. The pass visits loops innermost first and revisits each loop until no further
-operations can move. A loop is an operation that can reenter its regions.
+operations can move. A loop is an operation that can reenter its regions or that
+applies one of them repeatedly (see [`applied`](@ref)).
 
 The pass considers operations directly in a loop's regions. It skips terminators,
 operations with nested regions and operations with token operands. All operands must

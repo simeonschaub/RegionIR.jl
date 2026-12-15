@@ -234,12 +234,21 @@ values bound on arrival.
 | `entry(r)` | A region owner, branch or `continue` | Region arguments |
 | `completion(op)` | A `yield` or `break` | Operation results |
 | `function_exit` | A `return` | Empty |
+| `applied(op)` | A `yield` to an owner that applies the region | Empty |
 
 Use `edges(ir, term)` for explicit edges. Read each edge with `target(ir, e)`
 and `arguments(ir, e)`. For a target `t`, `signature(ir, t)` gives the slots
 and `owner(ir, t)` identifies the enclosing construct. Function entry and
-exit have no owner. Use `isentry`, `iscompletion` and `isexit` to distinguish
-targets, then `entry_region` or `completed_op` to recover the handle.
+exit have no owner. Use `isentry`, `iscompletion`, `isapplied` and `isexit` to
+distinguish targets, then `entry_region`, `completed_op` or, for an applied
+target, `owner` to recover the handle.
+
+An owner in another dialect can
+[apply a region](dialects.md#a-body-applied-to-each-element) to each element
+of its operands. The `yield` of that region targets `applied(op)`. Its
+operands are the value of one application and bind nothing, so the transfer
+has no inputs. Read them with `arguments(ir, e)` and emit what the owner
+does with them.
 
 ### Include implicit paths
 

@@ -61,7 +61,9 @@ caller reads it without retaining it. Tuples and ranges usually allocate least.
 - `entry_operands(ir, op, target)` lists the indices (`Int`) of the operands forwarded to
   `target`, in slot order, skipping slots that the owner produces.
 - `region_successors(ir, op, r)` lists the targets of a `yield` in region `r`. Each
-  receives the same operands. An empty collection forbids a yield.
+  receives the same operands. An empty collection forbids a yield. Name
+  [`applied(op)`](@ref applied) when `op` uses the yielded operands itself instead of
+  binding them to its results, as a map over the elements of an array does.
 - `produced(ir, op, target)` lists the slot indices (`Int`) that `op` supplies directly,
   such as a counted loop's induction variable.
 - `reentry(ir, op)` lists the regions a `continue` may re-enter.

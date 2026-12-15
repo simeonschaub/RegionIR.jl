@@ -87,9 +87,11 @@ Use `RegionIR.replace!` explicitly to avoid confusion with `Base.replace!`.
 | `target` | an edge's target |
 | `entry` | the target that starts a region |
 | `completion` | the target that ends an operation |
+| `applied` | the target that ends one application of a region by its owner |
 | `function_exit` | the target that leaves the function |
 | `isentry` | whether a target is a region's entry |
 | `iscompletion` | whether a target is an operation's completion |
+| `isapplied` | whether a target ends one application of a region |
 | `isexit` | whether a target is the function exit |
 | `entry_region` | region entered by a target |
 | `completed_op` | operation completed by a target |

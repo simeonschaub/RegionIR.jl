@@ -28,6 +28,7 @@ Remove dead operations and their nested regions. For surviving `core.loop`, `scf
 `scf.while`, `core.block`, `core.if` and `cfg` operations, also remove dead argument and
 result slots together with their incoming operands. Owners in other dialects keep
 all their slots. Their dialects can prune slots with [`erase!`](@ref)`(ir, ops; inputs)`.
+A `yield` to an [`applied`](@ref) target keeps all its operands while its owner is live.
 
 The pass keeps operations whose [`effects`](@ref) prevent removal, including effects
 of terminators beyond control transfer. It also keeps function exits such as `return`
@@ -107,8 +108,11 @@ function visit_op!(L::Liveness, op::Op)
     ki = kindinfo(k)
     own = words(ir, op)
     if isterminator(k)
-        # A condition or return value is needed even if every forwarded slot dies.
-        n = ki.terminator == OWNER_DIRECTED ? ki.forwarded - 1 : length(own)
+        # A condition or return value is needed even if every forwarded slot dies. An
+        # owner that applies the region uses the forwarded operands itself.
+        used = o !== nothing && ownsregions(ir.op_kind[o.id]) &&
+               applies(ir, o, ir.op_parent[op.id])
+        n = ki.terminator == OWNER_DIRECTED && !used ? ki.forwarded - 1 : length(own)
         foreach(i -> mark_operand!(L, own[i]), 1:n)
     end
     if ki.owner !== nothing             # explicit terminators can also own regions

@@ -158,7 +158,7 @@ callbacks directly.
 |---|---|
 | `entry_successors(ir, op)` | Possible targets on reaching `op` |
 | `entry_operands(ir, op, target)` | Indices of forwarded operands in target slot order |
-| `region_successors(ir, op, r)` | Possible targets of a `yield` from `r` |
+| `region_successors(ir, op, r)` | Possible targets of a `yield` from `r`, including `applied(op)` |
 | `produced(ir, op, target)` | Slots supplied directly by `op`, such as a loop counter |
 | `reentry(ir, op)` | Regions that a `continue` can re-enter |
 | `grow_entry(ir, op, target, x)` | The new operand list for `op` after adding input `x` to `target` |
@@ -248,6 +248,60 @@ y = R.terminator(ir3, body)
 
 A `yield` can start the next iteration. A `continue` cannot, since
 `demo.times` supplies no `reentry` callback.
+
+### A body applied to each element
+
+`demo.map` runs its body once for each element of an array and collects the
+yielded values in a new array. The yield carries an `Int`. The result is a
+`Vector{Int}`, so the yield cannot bind it. The owner names `applied(op)`
+as the target instead. The yielded operands then belong to the owner. Such a
+`yield` can carry any number of operands, and the dialect's `check` decides
+how many are right.
+
+```julia
+const MAP_OWNER = R.RegionOwner(
+    entry_successors = (ir, op) -> (R.entry(only(R.regions(ir, op))), R.completion(op)),
+    produced = (ir, op, t) -> 1:length(R.signature(ir, t)),         # elements and the array
+    region_successors = (ir, op, r) -> (R.applied(op),))
+
+function check_map(ir, op)
+    y = R.terminator(ir, R.region(ir, op, :body))
+    y === nothing && return String[]            # the verifier reports the missing terminator
+    n = length(R.operands(ir, y))
+    return n == 1 ? String[] : ["the body yields $n values, not one element"]
+end
+
+R.register_kind!(:demo, :map; operands = [Symbol("arrays...")], results = 1,
+                 regions = [:body], owner = MAP_OWNER, check = check_map,
+                 summary = (; removable = true, speculatable = false, repeatable = true,
+                            memory = :none))
+
+ir5 = R.IR(Any[Nothing, Vector{Int}])
+b = R.Builder(ir5)
+xs = R.arguments(ir5, R.ROOT)[2]
+mapped = R.build!(b, k"demo.map", xs; types = (Vector{Int},), regions = 1,
+                  region_args = ((Int,),)) do op
+    inner = only(R.region_builders(b, op))
+    el = only(R.arguments(ir5, R.region(ir5, op, :body)))
+    R.yield!(inner, R.value!(inner, k"demo.clamp", el, R.Literal(0), R.Literal(3); type = Int))
+end
+R.return!(b, R.result(ir5, mapped))
+R.verify(ir5)
+
+y = R.terminator(ir5, R.region(ir5, mapped, :body))
+tr = R.transfer(ir5, only(R.edges(ir5, y)))
+@assert tr.target == R.applied(mapped) && R.isapplied(tr.target)
+@assert R.owner(ir5, tr.target) == mapped
+@assert isempty(R.bindings(ir5, tr))            # the element is not the array
+@assert R.type(ir5, only(R.arguments(ir5, tr.source))) == Int
+```
+
+The owner supplies the body arguments and its own result, so both targets
+appear in `entry_successors` with every slot `produced`. The second target
+also covers an empty array, where the body never runs.
+
+`dce!` keeps every operand of such a `yield` while the owner is live. `licm!`
+treats the owner as a loop and moves invariant operations out of the body.
 
 ### Remove an unused carry
 
