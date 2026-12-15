@@ -26,6 +26,7 @@ Base.ScopedValues.with(RegionIR.DEBUG => true) do
     include("rewrite.jl")
     include("motion.jl")
     include("inline.jl")
+    include("fused.jl")
 end
 end
 
