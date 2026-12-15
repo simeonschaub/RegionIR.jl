@@ -130,6 +130,9 @@ end
 const STRUCTURAL = (; removable = false, speculatable = false, repeatable = false,
                     memory = :none)
 const STRUCTURAL_REMOVABLE = (; STRUCTURAL..., removable = true)
+# Running a branch or a plain transfer again changes nothing, so CSE can merge an owner
+# whose contents repeat. A `try` also installs a handler and a scope.
+const STRUCTURAL_PURE = (; STRUCTURAL_REMOVABLE..., repeatable = true)
 
 const K_TRY = register_kind!(:core, :try; operands = [Symbol("scope...")], results = -1,
                              regions = [:body, :handler], min_regions = 1,
@@ -145,28 +148,28 @@ const K_CELL_GET = register_kind!(:core, :cell_get; operands = [:cell], results 
 # that might throw.
 const K_IF = register_kind!(:core, :if; operands = [:cond], results = -1,
                             regions = [:then, :else],
-                            owner = IF_OWNER, summary = STRUCTURAL_REMOVABLE)
+                            owner = IF_OWNER, summary = STRUCTURAL_PURE)
 const K_LOOP = register_kind!(:core, :loop; operands = [Symbol("init...")], results = -1,
                               regions = [:body], owner = LOOP_OWNER, summary = STRUCTURAL)
 const K_BLOCK = register_kind!(:core, :block; results = -1, regions = [:body],
-                               owner = BLOCK_OWNER, summary = STRUCTURAL_REMOVABLE)
+                               owner = BLOCK_OWNER, summary = STRUCTURAL_PURE)
 const K_CFG = register_kind!(:core, :cfg; operands = [Symbol("init...")], results = -1,
                              regions = -1, owner = CFG_OWNER, summary = STRUCTURAL)
 
 const K_YIELD = register_kind!(:core, :yield; operands = [Symbol("values...")],
                                terminator = OWNER_DIRECTED, forwarded = 1,
-                               summary = STRUCTURAL_REMOVABLE)
+                               summary = STRUCTURAL_PURE)
 const K_BR = register_kind!(:core, :br; terminator = EXPLICIT, edges = [EDGE_BLOCK],
-                           summary = STRUCTURAL_REMOVABLE)
+                           summary = STRUCTURAL_PURE)
 const K_CONDBR = register_kind!(:core, :condbr; operands = [:cond], terminator = EXPLICIT,
                                 edges = [EDGE_BLOCK, EDGE_BLOCK],
-                                summary = STRUCTURAL_REMOVABLE)
+                                summary = STRUCTURAL_PURE)
 const K_CONTINUE = register_kind!(:core, :continue; terminator = EXPLICIT,
-                                  edges = [EDGE_REENTRY], summary = STRUCTURAL_REMOVABLE)
+                                  edges = [EDGE_REENTRY], summary = STRUCTURAL_PURE)
 const K_BREAK = register_kind!(:core, :break; terminator = EXPLICIT,
-                               edges = [EDGE_COMPLETION], summary = STRUCTURAL_REMOVABLE)
+                               edges = [EDGE_COMPLETION], summary = STRUCTURAL_PURE)
 const K_RETURN = register_kind!(:core, :return; operands = [:value], terminator = EXPLICIT,
-                                edges = [EDGE_EXIT], summary = STRUCTURAL_REMOVABLE)
+                                edges = [EDGE_EXIT], summary = STRUCTURAL_PURE)
 const K_UNREACHABLE = register_kind!(:core, :unreachable; terminator = EXPLICIT,
                                      summary = STRUCTURAL)
 

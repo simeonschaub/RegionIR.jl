@@ -88,7 +88,8 @@ second, _ = only(R.code_structured(sumto, (Int,); profile = :single_exit))
 
 `isequivalent(ir, a, b)` compares two operations or two regions of one IR.
 Both must use the same values from outside, so a true result means they
-compute the same thing.
+compute the same thing. [`cse!`](passes.md#built-in-passes) uses this form
+to merge operations that own regions.
 
 `isequivalent(ira, a, irb, b)` pairs the outside values instead. The first
 one used in `a` stands for the first one used in `b`, and so on. The pairing

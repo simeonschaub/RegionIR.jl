@@ -124,6 +124,168 @@ end
     @test mt_count(ir, MT_ATTR) == 2 && mt_count(ir, MT_F) == 3
 end
 
+# `mt.map` runs its body once per element of its operands and collects what the body
+# yields. `mt.draw` has the same shape, but each evaluation gives another result.
+const MT_APPLY = RegionIR.RegionOwner(
+    entry_successors = (ir, op) -> (RegionIR.entry(only(regions(ir, op))),),
+    produced = (ir, op, t) -> RegionIR.isentry(t) ?
+        (1:length(RegionIR.arguments(ir, RegionIR.entry_region(t)))) : (),
+    region_successors = (ir, op, r) -> (RegionIR.completion(op),))
+const MT_MAP = register_kind!(:mt, :map; operands = [Symbol("x...")], results = 1,
+                              regions = [:body], owner = MT_APPLY, summary = MT_PURE)
+const MT_DRAW = register_kind!(:mt, :draw; operands = [Symbol("x...")], results = 1,
+                               regions = [:body], owner = MT_APPLY,
+                               summary = (; MT_PURE..., repeatable = false))
+# Name an operation without using its result and without any effect.
+const MT_REF = register_kind!(:mt, :ref; operands = [RegionIR.OperandRole(:of; token = true)],
+                              summary = MT_PURE)
+
+# `body(bb, args...)` returns the yielded operand.
+function mt_map!(body, b::Builder, xs...; kind = MT_MAP)
+    ir = b.ir
+    op = RegionIR.build!(b, kind, xs...; types = (Vector{Int},), regions = 1,
+                         region_args = (map(_ -> Int, xs),)) do op
+        bb = only(RegionIR.region_builders(b, op))
+        yield!(bb, body(bb, RegionIR.arguments(ir, RegionIR.region(ir, op, :body))...))
+    end
+    return RegionIR.result(ir, op)
+end
+
+mt_twice(x::Int) = (a = x > 0 ? x + 1 : x - 1; b = x > 0 ? x + 1 : x - 1; a * b)
+
+@testset "cse of region owners" begin
+    V = Vector{Int}
+    inc(bb, e) = value!(bb, MT_F, e, Literal(1); type = Int)
+    # exp.(W * h) ./ sum(exp.(W * h)): the products merge first, then the maps over them.
+    ir = mt_ir(Any[V, V]) do ir, b, (w, h)
+        ms = [mt_map!(inc, b, value!(b, MT_F, w, h; type = V)) for _ in 1:2]
+        return!(b, value!(b, MT_F, ms...; type = V))
+    end
+    @test cse!(ir) == 2
+    @test mt_count(ir, MT_MAP) == 1 && mt_count(ir, MT_F) == 3
+    @test isempty(verify(ir; throw = false)) && cse!(ir) == 0
+
+    # Two maps over `x`. Only equal, repeatable bodies without memory accesses merge.
+    for (what, merged, first, second) in (
+            ("equal bodies", 1, inc, inc),
+            ("another literal", 0, inc, (bb, e) -> value!(bb, MT_F, e, Literal(1.0); type = Int)),
+            ("another result type", 0, inc, (bb, e) -> value!(bb, MT_F, e, Literal(1); type = Integer)),
+            ("a longer body", 0, inc, (bb, e) -> inc(bb, inc(bb, e))),
+            ("a read", 0, (bb, e) -> value!(bb, MT_LOAD, e; type = Int),
+                          (bb, e) -> value!(bb, MT_LOAD, e; type = Int)),
+            ("an ordered write", 0, (bb, e) -> value!(bb, MT_LOGGED, e; type = Int),
+                                   (bb, e) -> value!(bb, MT_LOGGED, e; type = Int)),
+            ("an allocation", 0, (bb, e) -> value!(bb, MT_NEW; type = Int),
+                                (bb, e) -> value!(bb, MT_NEW; type = Int)),
+            ("a binding read by the yield", 0, (bb, e) -> GlobalRef(@__MODULE__, :mt_global),
+                                              (bb, e) -> GlobalRef(@__MODULE__, :mt_global)))
+        @testset "$what" begin
+            ir = mt_ir() do ir, b, (x,)
+                return!(b, value!(b, MT_F, mt_map!(first, b, x), mt_map!(second, b, x); type = V))
+            end
+            @test cse!(ir) == merged
+            @test mt_count(ir, MT_MAP) == 2 - merged && isempty(verify(ir; throw = false))
+        end
+    end
+    # The operands of the owner and the outside values its body reads must be the same.
+    for (merged, make) in ((0, (b, x, y, k) -> mt_map!(inc, b, k == 1 ? x : y)),
+                           (0, (b, x, y, k) -> mt_map!((bb, e) -> value!(bb, MT_F, e, k == 1 ? x : y; type = Int), b, x)),
+                           (1, (b, x, y, k) -> mt_map!((bb, e) -> value!(bb, MT_F, e, y; type = Int), b, x)),
+                           (0, (b, x, y, k) -> mt_map!(inc, b, x; kind = MT_DRAW)))
+        ir = mt_ir(Any[Int, Int]) do ir, b, (x, y)
+            return!(b, value!(b, MT_F, make(b, x, y, 1), make(b, x, y, 2); type = V))
+        end
+        @test cse!(ir) == merged
+    end
+    # The pass merges inside the bodies first, which makes these two maps equal.
+    ir = mt_ir() do ir, b, (x,)
+        m1 = mt_map!(b, x) do bb, e
+            value!(bb, MT_F, inc(bb, e), inc(bb, e); type = Int)
+        end
+        m2 = mt_map!(b, x) do bb, e
+            t = inc(bb, e)
+            value!(bb, MT_F, t, t; type = Int)
+        end
+        return!(b, value!(b, MT_F, m1, m2; type = V))
+    end
+    @test cse!(ir) == 2 && mt_count(ir, MT_MAP) == 1
+
+    # An earlier owner is visible in the regions that follow it, never across arms.
+    local before, in_then, in_else, after
+    ir = mt_ir(Any[Int, Bool]) do ir, b, (x, c)
+        before = mt_map!(inc, b, x)
+        iff = if!(b, c; types = (V,)) do t, e, _
+            in_then = mt_map!(inc, t, x)
+            double = (bb, el) -> value!(bb, MT_F, el, el; type = Int)
+            yield!(t, value!(t, MT_F, in_then, mt_map!(double, t, x); type = V))
+            in_else = mt_map!(double, e, x)
+            yield!(e, in_else)
+        end
+        after = mt_map!((bb, el) -> value!(bb, MT_F, el, el; type = Int), b, x)
+        return!(b, value!(b, MT_F, before, only(results(ir, iff)), after; type = V))
+    end
+    @test cse!(ir) == 1
+    @test !isalive(ir, in_then) && all(v -> isalive(ir, v), (before, in_else, after))
+    @test mt_count(ir, MT_MAP) == 4 && isempty(verify(ir; throw = false))
+
+    # A token from outside pins an owner or an operation in it. One inside goes with it.
+    for (pinned, merged) in ((:none, 1), (:owner, 0), (:inner, 0), (:within, 1))
+        ir = mt_ir() do ir, b, (x,)
+            local inner
+            ms = map(1:2) do _
+                mt_map!(b, x) do bb, e
+                    inner = inc(bb, e)
+                    pinned === :within && add!(bb, MT_REF, RegionIR.Token(RegionIR.def(ir, inner).op))
+                    inner
+                end
+            end
+            pinned === :owner && add!(b, K_TEST_REF, RegionIR.Token(RegionIR.def(ir, ms[2]).op))
+            pinned === :inner && add!(b, K_TEST_REF, RegionIR.Token(RegionIR.def(ir, inner).op))
+            return!(b, value!(b, MT_F, ms...; type = V))
+        end
+        @test cse!(ir) == merged && isempty(verify(ir; throw = false))
+    end
+
+    # Equal `if`s merge when their arms repeat. A `return` or a `break` to an enclosing
+    # loop leaves the owner, and a `try` or a general loop never qualifies.
+    function branches(arm!)
+        mt_ir(Any[Int, Bool]) do ir, b, (x, c)
+            lp = loop!(b; types = (Int,)) do body, _, lp
+                rs = map(1:2) do _
+                    iff = if!(body, c; types = (Int,)) do t, e, _
+                        arm!(ir, t, x, lp)
+                        yield!(e, x)
+                    end
+                    only(results(ir, iff))
+                end
+                break!(body, lp, value!(body, MT_F, rs...; type = Int))
+            end
+            return!(b, only(results(ir, lp)))
+        end
+    end
+    for (merged, arm!) in ((1, (ir, t, x, lp) -> yield!(t, value!(t, MT_F, x; type = Int))),
+                           (0, (ir, t, x, lp) -> yield!(t, value!(t, MT_NEW; type = Int))),
+                           (0, (ir, t, x, lp) -> return!(t, x)),
+                           (0, (ir, t, x, lp) -> break!(t, lp, x)),
+                           (0, (ir, t, x, lp) -> yield!(t, only(results(ir, try!((tb, hb, _) -> (yield!(tb, x); yield!(hb, x)), t; types = (Int,)))))),
+                           (0, (ir, t, x, lp) -> yield!(t, only(results(ir, loop!((lb, _, l2) -> break!(lb, l2, x), t; types = (Int,)))))))
+        ir = branches(arm!)
+        @test cse!(ir) == merged && isempty(verify(ir; throw = false))
+        @test mt_count(ir, RegionIR.K_IF) == 2 - merged
+    end
+
+    # Julia keeps both conditionals. Their conditions merge first, then the `if`s.
+    for profile in (:exits, :single_exit)
+        ir, _ = only(RegionIR.code_structured(mt_twice, Tuple{Int}; profile))
+        ifs = mt_count(ir, RegionIR.K_IF)
+        @test ifs == 2
+        @test cse!(ir) >= 2
+        @test mt_count(ir, RegionIR.K_IF) == 1
+        @test isempty(verify(ir; throw = false, profile))
+        @test runs_as(mt_twice, ir, [(0,), (3,), (-7,)])
+    end
+end
+
 @testset "licm" begin
     # In `mt`, an ordered load and store that consume the same token without
     # depending on each other access disjoint memory. Compare that case with

@@ -308,7 +308,11 @@ summaries. Each reports how much it changed.
   Surviving [custom owners](dialects.md#kinds-that-own-regions) keep their slots.
 - **`cse!`** reuses an earlier visible computation when kind, operands,
   attributes and result types agree by `===`. The operation must be
-  removable, repeatable and free of memory effects.
+  removable, repeatable and free of memory effects. An operation that owns
+  regions also needs contents that meet these conditions and exits that stay
+  inside it. [`isequivalent`](emitters.md#compare-and-hash-structure) then
+  compares the regions. Two equal `if`s with pure arms merge this way.
+  A `core.try`, `core.loop` or `scf.while` never does.
 - **`licm!`** processes inner loops first. It hoists repeatable,
   speculatable operations whose inputs are available before the loop and
   whose reads cannot conflict with writes in the loop.
