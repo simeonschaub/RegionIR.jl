@@ -396,6 +396,90 @@ rules = R.RewriteRule[
 ]
 ```
 
+## Inline a function from another IR
+
+`inline!(dst, pos, src, args)` copies the body of the function `src` to `pos`
+in `dst` and returns the operand that holds its return value. `args` gives
+one `Value` or `Literal` of `dst` for each argument of `src`, starting with
+the function itself for imported Julia IR. Lift `src` to `:single_exit`
+first, so that every `return` ends the function body.
+
+```julia
+hyp(x::Float64, y::Float64) = sqrt(x * x + y * y)
+norm_or_zero(x::Float64, y::Float64) = x > 0 ? x : 0.0
+
+callee, _ = only(R.code_structured(hyp, (Float64, Float64); profile = :single_exit))
+caller, _ = only(R.code_structured(norm_or_zero, (Float64, Float64); profile = :single_exit))
+
+# Return `hyp(x, y)` on the path that returned `x`.
+x, y = R.arguments(caller, R.ROOT)[2:3]
+returns = R.Op[]
+R.walk(op -> R.kind(caller, op) == k"core.return" && push!(returns, op), caller)
+ret = only(r for r in returns if R.operand(caller, r, :value) == x)
+h = R.inline!(caller, R.before(ret), callee, Any[R.Literal(hyp), x, y])
+R.setoperand!(caller, R.Use(ret, 1), h)
+R.verify(caller; profile = :single_exit)
+
+out = Core.Compiler.IRCode(caller)
+out.argtypes[1] = Tuple{}
+g = Core.OpaqueClosure(out)
+@assert g(3.0, 4.0) == 5.0 && g(-3.0, 4.0) == 0.0
+```
+
+The copies keep their kinds, attributes, flags and types. `sqrt` throws for
+a negative argument, so `hyp` ends in an `if` with one arm that returns and
+one that never completes. In `caller` that `if` has a result, and the `return`
+is the `yield` that supplies it.
+
+```julia
+inlined = R.def(caller, h).op
+@assert R.kind(caller, inlined) == k"core.if"
+@assert R.kind(caller, R.terminator(caller, R.region(caller, inlined, :then))) == k"core.yield" ||
+        R.kind(caller, R.terminator(caller, R.region(caller, inlined, :else))) == k"core.yield"
+```
+
+Julia's facts come along: lattice elements, call information, statement
+flags and source locations. `effects`, `callee` and `known_constant` answer
+for a copy as they do for its original, and `source_location` lists the
+frames of `hyp` after the frame of the call site. Bindings stay `GlobalRef`
+operands. `dst` takes the world range of `src`, or the intersection with its
+own, so each binding resolves as inference saw it. `inline!` throws if the
+two ranges do not overlap.
+
+`dst` can also be an IR that a consumer built from its own operations. It
+then receives a `JuliaInfo` for these facts and counts as
+[converted](dialects.md#rules-for-a-layer) to the consumer's types. Queries
+work, its own layer keeps supplying the verification rules, and it cannot
+be exported to Julia.
+
+```julia
+fused = R.IR(Any[Nothing, Float64])
+b = R.Builder(fused)
+v = R.arguments(fused, R.ROOT)[2]
+h = R.inline!(fused, R.at_end(R.ROOT), callee, Any[R.Literal(hyp), v, R.Literal(2.0)])
+R.return!(b, h)
+R.verify(fused; profile = :single_exit)
+
+mul = first(op for op in R.ops(fused, R.ROOT) if R.kind(fused, op) == k"julia.call")
+@assert something(R.callee(fused, mul)) === Core.Intrinsics.mul_float
+@assert R.effects(fused, mul).removable
+@assert !isempty(R.source_location(fused, mul))
+```
+
+`inline!` checks everything before it changes `dst`. It rejects
+
+- a `return` inside a loop or a `try`, or in an `if` that the code after it
+  can follow. The `:exits` profile produces the last form for an early
+  return, where `:single_exit` moves the remaining code into the other arm.
+  A `return` that leaves a loop early stays in such an `if` after the loop in
+  both profiles.
+- a function that never returns, or that is still an unstructured `cfg`.
+- an operation that reads a static parameter of the source method.
+- an argument that is not a `Value` or a `Literal` without evaluation.
+
+The values of `args` must belong to the argument types of `src`, because the
+copied facts assume them.
+
 ## Specialize and run a function
 
 Assume every caller passes `double = true`. Substitute that value, apply the

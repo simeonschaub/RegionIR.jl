@@ -29,8 +29,9 @@ Metadata for an imported `IR`. Use [`julia_info`](@ref) to access these fields.
   records no range, so the field is `nothing` and these queries use the
   current world.
 
-The other fields are internal. Edits leave these three fields unchanged.
-Export reads the current argument types from [`ROOT`](@ref).
+The other fields are internal. Edits leave these three fields unchanged,
+except that [`inline!`](@ref) narrows `valid_worlds` to the worlds the inlined
+function shares. Export reads the current argument types from [`ROOT`](@ref).
 """
 mutable struct JuliaInfo
     argtypes::Vector{Any}           # original lattice elements

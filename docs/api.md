@@ -165,6 +165,7 @@ Use `RegionIR.replace!` explicitly to avoid confusion with `Base.replace!`.
 | `RewriteRule` | rewrite pattern and action |
 | `@rewrite` | defines a rule with a replacement template |
 | `@rewriter` | defines a rule with a callback |
+| `inline!` | copies the body of a function in another IR to a call site |
 
 ## Dialects
 

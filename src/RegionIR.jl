@@ -29,6 +29,7 @@ public IR, Op, Value, Region, Use, Edge, Target, Kind, Literal, Absent, Token, O
        setlayer!, layer_problems, effects, evaluated, removable, speculatable, interferes,
        isequivalent, structural_hash,
        dce!, cse!, licm!, rewrite!, RewriteRule, @rewrite, @rewriter,
+       inline!,
        JuliaInfo, julia_info, ImportError, structurize, code_structured, lattice,
        known_constant, operand_type, callee, source_location, SourceLocation, statement,
        hasstatement,
@@ -48,6 +49,7 @@ include("core/cfg.jl")
 include("core/verify.jl")
 include("core/useindex.jl")
 include("core/edit.jl")
+include("core/copy.jl")
 include("core/print.jl")
 
 # Built-in dialects
@@ -82,6 +84,7 @@ include("passes/dce.jl")
 include("passes/rewrite.jl")
 include("passes/cse.jl")
 include("passes/licm.jl")
+include("passes/inline.jl")
 
 include("precompile.jl")
 
