@@ -414,7 +414,9 @@ Base.show(io::IO, loc::SourceLocation) = print(io, loc.method, " at ", loc.file,
 Return one frame per level of inlining, starting with the imported function
 and ending at the statement that produced `op`. Return an empty vector if
 `op` has no location. Operations inserted during lifting inherit their
-anchor's location (see [`insert!`](@ref)).
+anchor's location (see [`insert!`](@ref)). An operation copied by
+[`inline!`](@ref) has the frames of its call site, if that has a location,
+followed by those of the function it came from.
 """
 function source_location(ir::IR, op::Op)
     info = julia_info(ir)
@@ -422,13 +424,22 @@ function source_location(ir::IR, op::Op)
     @static if VERSION >= v"1.12-"
         di = info.debuginfo
         (loc == NO_LOC || di === nothing) && return SourceLocation[]
-        # Give `buildLineInfoNode` a stream containing just this location.
-        tmp = CC.DebugInfoStream(Int32[loc...])
-        tmp.def = di.def
-        tmp.linetable = di.linetable
-        tmp.edges = di.edges
-        tmp.firstline = di.firstline
-        stack = Base.IRShow.buildLineInfoNode(tmp, nothing, 1)
+        inlined(loc) = Base.IRShow.buildLineInfoNode(di.edges[loc[2]], Symbol("macro expansion"),
+                                                     Int(loc[3]))
+        if di.def === nothing && di.linetable === nothing
+            # An IR built by hand has no lines of its own. Only `inline!` gives it locations.
+            stack = loc[2] == 0 ? Core.LineInfoNode[] : inlined(loc)
+        else
+            # Give `buildLineInfoNode` a stream containing just this location.
+            tmp = CC.DebugInfoStream(Int32[loc...])
+            tmp.def = di.def
+            tmp.linetable = di.linetable
+            tmp.edges = di.edges
+            tmp.firstline = di.firstline
+            stack = Base.IRShow.buildLineInfoNode(tmp, nothing, 1)
+            # Without a usable line at the call site, the inlined frames remain.
+            isempty(stack) && loc[2] != 0 && (stack = inlined(loc))
+        end
         return SourceLocation[SourceLocation(n.method, n.file, n.line) for n in stack]
     else
         lt = info.debuginfo
